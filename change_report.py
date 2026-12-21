@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Summarize Git path status without reading or displaying file contents."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+
+
+# Repository-local overrides can be exported by hooks. Keep configuration and
+# other process settings intact when selecting an explicit repository.
+REPOSITORY_ENV_VARS = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_IMPLICIT_WORK_TREE",
+    "GIT_PREFIX", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
+)
+
+
+@dataclass(frozen=True)
+class Change:
+    index: str
+    worktree: str
+    path: str
+    source: str = None
+
+
+def parse_status(data):
+    """Parse porcelain v1 -z; rename records contain destination then source."""
+    records = iter(data.split(b"\0"))
+    changes = []
+    for record in records:
+        if not record:
+            continue
+        if len(record) < 4 or record[2:3] != b" ":
+            raise ValueError("Invalid Git status record")
+        index, worktree = chr(record[0]), chr(record[1])
+        source = None
+        if index in "RC" or worktree in "RC":
+            source_record = next(records, b"")
+            if not source_record:
+                raise ValueError("Missing Git rename source")
+            source = os.fsdecode(source_record)
+        changes.append(Change(index, worktree, os.fsdecode(record[3:]), source))
+    return changes
+
+
+def quote_path(path):
+    # JSON escapes control characters and undecodable filesystem bytes. Variable
+    # code-span delimiters keep literal Markdown (including backticks) harmless.
+    value = json.dumps(path, ensure_ascii=True)
+    delimiter = "`" * (1 + max((len(s) for s in re.findall(r"`+", value)), default=0))
+    return delimiter + " " + value + " " + delimiter
+
+
+def render_report(changes):
+    unmerged = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
+    conflicts = []
+    ordinary = []
+    for change in changes:
+        target = conflicts if change.index + change.worktree in unmerged else ordinary
+        target.append(change)
+    groups = [
+        ("Conflicts", conflicts),
+        ("Staged", [c for c in ordinary if c.index not in " ?!"]),
+        ("Unstaged", [c for c in ordinary if c.worktree not in " ?!"]),
+        ("Untracked", [c for c in ordinary if c.index == "?"]),
+    ]
+    lines = ["# Local Git change report", "",
+             "Paths are relative to the repository root. Status codes are Git's "
+             "`XY` (index, worktree). Paths use JSON escaping.", "",
+             "This is a scope summary, not a check for sensitive file contents.", ""]
+    for title, entries in groups:
+        lines.extend(["## {} ({})".format(title, len(entries)), ""])
+        for change in entries:
+            path = quote_path(change.path)
+            if change.source is not None:
+                path = quote_path(change.source) + " -> " + path
+            mixed = (title != "Conflicts" and change.index not in " ?!"
+                     and change.worktree not in " ?!")
+            lines.append("- `{}` {}{}".format(
+                change.index + change.worktree, path,
+                " (staged and unstaged)" if mixed else ""))
+        if not entries:
+            lines.append("None.")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repository", nargs="?", default=None,
+                        help="repository directory (default: current directory)")
+    args = parser.parse_args(argv)
+    if args.repository == "":
+        print("error: repository argument must not be empty", file=sys.stderr)
+        return 1
+    env = None
+    if args.repository is not None:
+        env = os.environ.copy()
+        for name in REPOSITORY_ENV_VARS:
+            env.pop(name, None)
+    try:
+        result = subprocess.run(
+            ["git", "--no-optional-locks", "-C",
+             args.repository if args.repository is not None else ".", "status",
+             "--porcelain=v1", "-z", "--untracked-files=all", "--renames",
+             "--ignore-submodules=none"],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        if result.returncode:
+            print("error: Git status failed; the directory must be an accessible "
+                  "Git working repository.", file=sys.stderr)
+            return 1
+        if result.stderr:
+            # Successful status can still omit unreadable directories. Avoid
+            # matching localized diagnostics or exposing their raw path text.
+            print("warning: Git status reported diagnostics; the scope report "
+                  "may be incomplete.", file=sys.stderr)
+        report = render_report(parse_status(result.stdout))
+    except (OSError, ValueError) as error:
+        print("error: {}".format(error), file=sys.stderr)
+        return 1
+    try:
+        print(report, end="")
+        # Small reports may stay buffered until interpreter shutdown.
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # Prevent shutdown from retrying buffered output to the closed reader.
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
