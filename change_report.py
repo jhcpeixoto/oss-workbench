@@ -178,7 +178,7 @@ def main(argv=None):
         with read_only_index(git, env) as status_env:
             result = subprocess.run(
                 git + ["status", "--porcelain=v1", "-z", "--untracked-files=all",
-                       "--renames", "--ignore-submodules=none"],
+                       "--ignore-submodules=none"],
                 env=status_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 check=False)
         if result.returncode:

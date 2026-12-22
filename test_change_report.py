@@ -137,6 +137,29 @@ class ReportIntegrationTests(unittest.TestCase):
         self.assertIn("visible.txt", result.stdout)
         self.assertNotIn("globally-ignored.txt", result.stdout)
 
+    def test_rename_detection_preserves_git_configuration(self):
+        (self.repo / "old.txt").write_text("fixture\n")
+        self.git("add", "old.txt")
+        self.git("-c", "user.name=Fixture", "-c",
+                 "user.email=fixture@example.invalid", "-c",
+                 "commit.gpgSign=false", "commit", "--quiet", "-m", "fixture")
+        self.git("mv", "old.txt", "new.txt")
+        for setting in (None, "false", "true"):
+            if setting is not None:
+                self.git("config", "status.renames", setting)
+            status = self.git("--no-optional-locks", "status", "--porcelain=v1",
+                              "-z", "--untracked-files=all",
+                              "--ignore-submodules=none").stdout
+            expected = (b"A  new.txt\0D  old.txt\0" if setting == "false"
+                        else b"R  new.txt\0old.txt\0")
+            self.assertEqual(status, expected)
+            for no_argument in (False, True):
+                with self.subTest(setting=setting, no_argument=no_argument):
+                    result = self.report(no_argument=no_argument, cwd=self.repo)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout, render_report(parse_status(status)))
+
     def test_clean_and_nonrepo(self):
         result = self.report()
         self.assertEqual(result.returncode, 0, result.stderr)

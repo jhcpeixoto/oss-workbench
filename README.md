@@ -22,8 +22,9 @@ The report groups conflicts, staged, unstaged, and untracked paths. Unresolved
 paths appear once in Conflicts with their original Git `XY` status; all seven
 unmerged states (`DD`, `AU`, `UD`, `UA`, `DU`, `AA`, `UU`) are recognized.
 Ordinary mixed changes appear in both relevant groups with their full Git `XY`
-status (index, worktree). Renames
-show `source -> destination`. Paths are repository-root-relative, JSON-escaped,
+status (index, worktree). Rename detection follows Git configuration; with
+`status.renames=false`, staged moves appear as separate additions and deletions.
+Detected renames show `source -> destination`. Paths are repository-root-relative, JSON-escaped,
 and protected as Markdown code spans, so spaces, control characters, Unicode,
 and literal backticks remain unambiguous. Untracked directories are expanded to
 individual files; ignored untracked files are excluded.
@@ -63,5 +64,6 @@ subdirectory invocation, index preservation (including clean and dirty split
 indexes and an alternate split index in a linked worktree), explicit targets under hook
 environments with an alternate index, inherited defaults, Git configuration, and
 nonrepository errors. Submodule coverage checks tracked and untracked dirtiness
-under diff and per-submodule ignore settings. Rename record handling is covered
-by parser unit tests.
+under diff and per-submodule ignore settings. Rename coverage checks default,
+enabled, and disabled detection with explicit and inherited repository selection,
+as well as parser unit tests for rename records.
