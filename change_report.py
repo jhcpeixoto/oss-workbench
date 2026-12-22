@@ -2,11 +2,14 @@
 """Summarize Git path status without reading or displaying file contents."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 
 
@@ -113,6 +116,49 @@ class ReportArgumentParser(argparse.ArgumentParser):
             self.exit(1)
 
 
+@contextmanager
+def read_only_index(git, env):
+    """Expand a split index in scratch space before status reads it."""
+    def git_path(*options):
+        result = subprocess.run(git + ["rev-parse"] + list(options), env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode:
+            raise ValueError("Git status failed; the directory must be an "
+                             "accessible Git working repository.")
+        path = os.fsdecode(result.stdout[:-1])
+        return os.path.abspath(os.path.join(git[-1], path))
+
+    git_dir = git_path("--absolute-git-dir")
+    shared = [name for name in os.listdir(git_dir)
+              if name.startswith("sharedindex.")]
+    if not shared:
+        yield env
+        return
+
+    index = git_path("--git-path", "index")
+    common_dir = git_path("--git-common-dir")
+    with tempfile.TemporaryDirectory(prefix="change-report-") as scratch:
+        # Git freshens shared indexes even with optional locks disabled. Give
+        # update-index a private Git directory so it only touches scratch files.
+        for name in ["HEAD"] + shared:
+            shutil.copyfile(os.path.join(git_dir, name), os.path.join(scratch, name))
+        scratch_index = os.path.join(scratch, "index")
+        if os.path.exists(index):
+            shutil.copyfile(index, scratch_index)
+        private_env = dict(os.environ if env is None else env,
+                           GIT_DIR=scratch, GIT_COMMON_DIR=common_dir,
+                           GIT_INDEX_FILE=scratch_index)
+        result = subprocess.run(git + ["update-index", "--no-split-index"],
+                                env=private_env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        if result.returncode:
+            raise ValueError("Could not prepare a read-only Git index snapshot")
+        # Use the original repository selection and configuration for status;
+        # only its index is replaced with the now standalone disposable copy.
+        yield dict(os.environ if env is None else env,
+                   GIT_INDEX_FILE=scratch_index)
+
+
 def main(argv=None):
     parser = ReportArgumentParser(description=__doc__)
     parser.add_argument("repository", nargs="?", default=None,
@@ -127,12 +173,14 @@ def main(argv=None):
         for name in REPOSITORY_ENV_VARS:
             env.pop(name, None)
     try:
-        result = subprocess.run(
-            ["git", "--no-optional-locks", "-C",
-             args.repository if args.repository is not None else ".", "status",
-             "--porcelain=v1", "-z", "--untracked-files=all", "--renames",
-             "--ignore-submodules=none"],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        git = ["git", "--no-optional-locks", "-C",
+               args.repository if args.repository is not None else "."]
+        with read_only_index(git, env) as status_env:
+            result = subprocess.run(
+                git + ["status", "--porcelain=v1", "-z", "--untracked-files=all",
+                       "--renames", "--ignore-submodules=none"],
+                env=status_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                check=False)
         if result.returncode:
             print("error: Git status failed; the directory must be an accessible "
                   "Git working repository.", file=sys.stderr)

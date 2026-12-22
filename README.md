@@ -39,6 +39,9 @@ The CLI parses NUL-separated Git porcelain records, including the separate
 rename source field. It never outputs file contents, changes Git configuration,
 or stages changes; optional Git index writes are disabled. A directory outside
 a working repository produces an error on stderr and a nonzero exit code.
+For a split index, the CLI expands a temporary copy into a standalone index
+before running status, preserving the original index and shared index contents
+and modification times. Temporary index files are removed after the report.
 If Git status succeeds but emits diagnostics (for example, because an unreadable
 directory hides untracked files), the CLI still prints the report and exits zero,
 but warns on stderr that the scope report may be incomplete. Diagnostics are
@@ -56,7 +59,8 @@ Tests use disposable repositories and isolated Git settings; the local-only
 submodule fixture creates commits exclusively inside temporary repositories.
 Integration coverage checks mixed changes, deletion, ignored and untracked
 paths, all seven unmerged states using real Git index stages, unusual filenames,
-subdirectory invocation, index preservation, explicit targets under hook
+subdirectory invocation, index preservation (including clean and dirty split
+indexes and an alternate split index in a linked worktree), explicit targets under hook
 environments with an alternate index, inherited defaults, Git configuration, and
 nonrepository errors. Submodule coverage checks tracked and untracked dirtiness
 under diff and per-submodule ignore settings. Rename record handling is covered

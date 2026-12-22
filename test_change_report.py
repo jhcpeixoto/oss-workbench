@@ -1,6 +1,7 @@
 """Local integration tests; commits and Git configuration stay in fixtures."""
 
 import errno
+from contextlib import nullcontext
 import io
 import os
 from pathlib import Path
@@ -283,6 +284,82 @@ class ReportIntegrationTests(unittest.TestCase):
         subdirectory_result = self.report(self.repo / "untracked directory")
         self.assertEqual(result.stdout, subdirectory_result.stdout)
 
+    def test_split_index_preserves_bytes_and_mtime(self):
+        tracked = self.repo / "tracked.txt"
+        tracked.write_text("initial\n")
+        self.git("add", "tracked.txt")
+        self.git("-c", "user.name=Fixture", "-c",
+                 "user.email=fixture@example.invalid", "-c",
+                 "commit.gpgSign=false", "commit", "--quiet", "-m", "fixture")
+        self.git("config", "core.splitIndex", "true")
+        self.git("update-index", "--split-index")
+        for dirty in (False, True):
+            if dirty:
+                tracked.write_text("staged\n")
+                self.git("add", "tracked.txt")
+                tracked.write_text("unstaged\n")
+                (self.repo / "new.txt").write_text("untracked\n")
+            for inherited in (False, True):
+                with self.subTest(dirty=dirty, inherited=inherited):
+                    paths = [self.repo / ".git" / "index"]
+                    shared = list((self.repo / ".git").glob("sharedindex.*"))
+                    self.assertTrue(shared)
+                    paths.extend(shared)
+                    # A fixed old timestamp exposes writes even on filesystems
+                    # whose timestamp resolution is coarser than this test.
+                    for path in paths:
+                        os.utime(str(path), ns=(1000000000000000000,) * 2)
+                    before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+                    result = self.report(no_argument=inherited, cwd=self.repo)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    for group in ("Staged", "Unstaged", "Untracked"):
+                        self.assertIn("## {} ({})".format(group, int(dirty)),
+                                      result.stdout)
+                    if dirty:
+                        self.assertIn('- `MM` ' + quote_path("tracked.txt"),
+                                      result.stdout)
+                        self.assertIn(quote_path("new.txt"), result.stdout)
+                    self.assertEqual(before, [(p.read_bytes(), p.stat().st_mtime_ns)
+                                              for p in paths])
+                    self.assertEqual(set(shared),
+                                     set((self.repo / ".git").glob("sharedindex.*")))
+
+    def test_split_index_in_linked_worktree_with_alternate_index(self):
+        (self.repo / "tracked.txt").write_text("initial\n")
+        self.git("add", "tracked.txt")
+        self.git("-c", "user.name=Fixture", "-c",
+                 "user.email=fixture@example.invalid", "-c",
+                 "commit.gpgSign=false", "commit", "--quiet", "-m", "fixture")
+        linked = self.root / "linked"
+        self.git("worktree", "add", "--quiet", "--detach", str(linked))
+        alternate = self.root / "alternate-index"
+        env = dict(self.env, GIT_INDEX_FILE=str(alternate))
+
+        def linked_git(*args):
+            return subprocess.run(["git", "-C", str(linked)] + list(args),
+                                  env=env, check=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE)
+
+        linked_git("read-tree", "HEAD")
+        (linked / "staged.txt").write_text("staged\n")
+        linked_git("add", "staged.txt")
+        linked_git("update-index", "--split-index")
+        git_dir = Path(os.fsdecode(linked_git("rev-parse", "--absolute-git-dir")
+                                   .stdout[:-1]))
+        shared = list(git_dir.glob("sharedindex.*"))
+        self.assertTrue(shared)
+        paths = [alternate, git_dir / "index", self.repo / ".git" / "index"] + shared
+        for path in paths:
+            os.utime(str(path), ns=(1000000000000000000,) * 2)
+        before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+        result = self.report(no_argument=True, cwd=linked, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn('- `A ` ' + quote_path("staged.txt"), result.stdout)
+        self.assertIn("## Unstaged (0)", result.stdout)
+        self.assertEqual(before, [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths])
+
     def test_staged_add_with_unstaged_deletion(self):
         path = self.repo / "removed"
         path.write_text("content")
@@ -391,6 +468,8 @@ class DiagnosticTests(unittest.TestCase):
                 error = OSError(errno.ENOSPC, "No space left on device")
                 getattr(stdout, operation).side_effect = error
                 with mock.patch("change_report.subprocess.run", return_value=result), \
+                        mock.patch("change_report.read_only_index",
+                                   return_value=nullcontext(None)), \
                         mock.patch("sys.stdout", stdout):
                     with self.assertRaises(OSError) as caught:
                         main(argv)
@@ -403,6 +482,8 @@ class DiagnosticTests(unittest.TestCase):
                 result = subprocess.CompletedProcess([], 0, b"", diagnostics)
                 stdout, stderr = io.StringIO(), io.StringIO()
                 with mock.patch("change_report.subprocess.run", return_value=result), \
+                        mock.patch("change_report.read_only_index",
+                                   return_value=nullcontext(None)), \
                         mock.patch("sys.stdout", stdout), \
                         mock.patch("sys.stderr", stderr):
                     code = main([])
