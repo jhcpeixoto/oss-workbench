@@ -336,18 +336,64 @@ class ReportIntegrationTests(unittest.TestCase):
         self.assertEqual(before, (index.read_bytes(), index.stat().st_mtime_ns))
 
 
+class HelpTests(unittest.TestCase):
+    def test_help_with_open_and_closed_stdout(self):
+        expected = None
+        for flag in ("-h", "--help"):
+            for unbuffered in (False, True):
+                with self.subTest(flag=flag, unbuffered=unbuffered):
+                    command = [sys.executable, "-B"]
+                    if unbuffered:
+                        command.append("-u")
+                    command.extend([str(SCRIPT), flag])
+                    normal = subprocess.run(
+                        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        text=True, check=False, timeout=30)
+                    self.assertEqual(normal.returncode, 0, normal.stderr)
+                    self.assertEqual(normal.stderr, "")
+                    self.assertIn("usage:", normal.stdout)
+                    self.assertIn("Summarize Git path status", normal.stdout)
+                    self.assertIn("repository directory", normal.stdout)
+                    self.assertIn("-h, --help", normal.stdout)
+                    if expected is None:
+                        expected = normal.stdout
+                    self.assertEqual(normal.stdout, expected)
+                    reader, writer = os.pipe()
+                    os.close(reader)
+                    try:
+                        result = subprocess.run(
+                            command, stdout=writer, stderr=subprocess.PIPE,
+                            text=True, check=False, timeout=30)
+                    finally:
+                        os.close(writer)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stderr, "")
+
+    def test_usage_error(self):
+        result = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "--unknown-option"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, check=False, timeout=30)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("usage:", result.stderr)
+        self.assertIn("unrecognized arguments: --unknown-option", result.stderr)
+
+
 class DiagnosticTests(unittest.TestCase):
     def test_unrelated_stdout_errors_propagate(self):
         result = subprocess.CompletedProcess([], 0, b"", b"")
-        for operation in ("write", "flush"):
-            with self.subTest(operation=operation):
+        for argv, operation in ((argv, operation)
+                                for argv in ([], ["-h"], ["--help"])
+                                for operation in ("write", "flush")):
+            with self.subTest(argv=argv, operation=operation):
                 stdout = mock.Mock()
                 error = OSError(errno.ENOSPC, "No space left on device")
                 getattr(stdout, operation).side_effect = error
                 with mock.patch("change_report.subprocess.run", return_value=result), \
                         mock.patch("sys.stdout", stdout):
                     with self.assertRaises(OSError) as caught:
-                        main([])
+                        main(argv)
                 self.assertIs(caught.exception, error)
 
     def test_successful_status_diagnostics_are_sanitized(self):

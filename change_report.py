@@ -90,8 +90,31 @@ def render_report(changes):
     return "\n".join(lines)
 
 
+def write_stdout(text):
+    try:
+        print(text, end="")
+        # Small reports and help may stay buffered until interpreter shutdown.
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # Prevent shutdown from retrying buffered output to the closed reader.
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1
+    return 0
+
+
+class ReportArgumentParser(argparse.ArgumentParser):
+    def print_help(self, file=None):
+        if file is not None and file is not sys.stdout:
+            return super().print_help(file)
+        # Use the same error handling as reports, even on Python versions whose
+        # argparse output helper suppresses write errors.
+        if write_stdout(self.format_help()):
+            self.exit(1)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ReportArgumentParser(description=__doc__)
     parser.add_argument("repository", nargs="?", default=None,
                         help="repository directory (default: current directory)")
     args = parser.parse_args(argv)
@@ -123,16 +146,7 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         print("error: {}".format(error), file=sys.stderr)
         return 1
-    try:
-        print(report, end="")
-        # Small reports may stay buffered until interpreter shutdown.
-        sys.stdout.flush()
-    except BrokenPipeError:
-        # Prevent shutdown from retrying buffered output to the closed reader.
-        with open(os.devnull, "w") as sink:
-            os.dup2(sink.fileno(), sys.stdout.fileno())
-        return 1
-    return 0
+    return write_stdout(report)
 
 
 if __name__ == "__main__":

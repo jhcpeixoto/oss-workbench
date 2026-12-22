@@ -45,7 +45,9 @@ but warns on stderr that the scope report may be incomplete. Diagnostics are
 not matched by language or printed verbatim. A normal clean report leaves stderr
 empty.
 If a downstream pipe reader closes early, the CLI exits with status 1 without
-a traceback or shutdown diagnostic. Other stdout write errors are not suppressed.
+a traceback or shutdown diagnostic. This applies to reports and `-h` / `--help`
+output, with buffered or unbuffered Python. Other stdout write errors are not
+suppressed.
 The report describes scope only: it does not establish that files are safe to
 share or inspect their contents for secrets. Like `git status`, it is a snapshot
 and may become stale if files change concurrently.
