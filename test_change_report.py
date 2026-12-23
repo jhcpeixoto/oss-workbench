@@ -307,6 +307,33 @@ class ReportIntegrationTests(unittest.TestCase):
         subdirectory_result = self.report(self.repo / "untracked directory")
         self.assertEqual(result.stdout, subdirectory_result.stdout)
 
+    def test_execute_only_git_directory_without_index(self):
+        (self.repo / "visible.txt").write_text("fixture\n")
+        git_dir = self.repo / ".git"
+        self.assertFalse((git_dir / "index").exists())
+        mode = git_dir.stat().st_mode
+        try:
+            git_dir.chmod(0o100)
+            try:
+                os.listdir(str(git_dir))
+            except PermissionError:
+                pass
+            else:
+                self.skipTest("Directory read permissions are not enforced")
+            status = self.git("--no-optional-locks", "status",
+                              "--porcelain=v1", "-z",
+                              "--untracked-files=all").stdout
+            self.assertEqual(status, b"?? visible.txt\0")
+            for inherited in (False, True):
+                with self.subTest(inherited=inherited):
+                    result = self.report(no_argument=inherited, cwd=self.repo)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout, render_report(parse_status(status)))
+                    self.assertFalse((git_dir / "index").exists())
+        finally:
+            git_dir.chmod(mode)
+
     def test_split_index_preserves_bytes_and_mtime(self):
         tracked = self.repo / "tracked.txt"
         tracked.write_text("initial\n")

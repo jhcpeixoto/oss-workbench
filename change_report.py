@@ -128,6 +128,13 @@ def read_only_index(git, env):
         path = os.fsdecode(result.stdout[:-1])
         return os.path.abspath(os.path.join(git[-1], path))
 
+    index = git_path("--git-path", "index")
+    # An unborn repository may have no index at all. In that case there is
+    # nothing to snapshot, and Git need not be able to list its directory.
+    if not os.path.exists(index):
+        yield env
+        return
+
     git_dir = git_path("--absolute-git-dir")
     shared = [name for name in os.listdir(git_dir)
               if name.startswith("sharedindex.")]
@@ -135,7 +142,6 @@ def read_only_index(git, env):
         yield env
         return
 
-    index = git_path("--git-path", "index")
     common_dir = git_path("--git-common-dir")
     with tempfile.TemporaryDirectory(prefix="change-report-") as scratch:
         # Git freshens shared indexes even with optional locks disabled. Give

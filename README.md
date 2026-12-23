@@ -43,6 +43,8 @@ a working repository produces an error on stderr and a nonzero exit code.
 For a split index, the CLI expands a temporary copy into a standalone index
 before running status, preserving the original index and shared index contents
 and modification times. Temporary index files are removed after the report.
+When no index exists, index preparation is skipped; reporting such a repository
+does not require permission to list its Git directory.
 If Git status succeeds but emits diagnostics (for example, because an unreadable
 directory hides untracked files), the CLI still prints the report and exits zero,
 but warns on stderr that the scope report may be incomplete. Diagnostics are
