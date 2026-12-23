@@ -149,8 +149,14 @@ def read_only_index(git, env):
         for name in ["HEAD"] + shared:
             shutil.copyfile(os.path.join(git_dir, name), os.path.join(scratch, name))
         scratch_index = os.path.join(scratch, "index")
+        index_times = None
         if os.path.exists(index):
+            index_stat = os.stat(index)
+            index_times = (index_stat.st_atime_ns, index_stat.st_mtime_ns)
             shutil.copyfile(index, scratch_index)
+            # Git uses the index mtime to identify entries whose stat data may
+            # hide same-size edits. Preserve that boundary during expansion.
+            os.utime(scratch_index, ns=index_times)
         private_env = dict(os.environ if env is None else env,
                            GIT_DIR=scratch, GIT_COMMON_DIR=common_dir,
                            GIT_INDEX_FILE=scratch_index)
@@ -159,6 +165,10 @@ def read_only_index(git, env):
                                 stderr=subprocess.PIPE)
         if result.returncode:
             raise ValueError("Could not prepare a read-only Git index snapshot")
+        if index_times is not None:
+            # Expansion rewrites the index; status needs the original boundary
+            # too, rather than the scratch file's newer creation time.
+            os.utime(scratch_index, ns=index_times)
         # Use the original repository selection and configuration for status;
         # only its index is replaced with the now standalone disposable copy.
         yield dict(os.environ if env is None else env,

@@ -42,7 +42,9 @@ or stages changes; optional Git index writes are disabled. A directory outside
 a working repository produces an error on stderr and a nonzero exit code.
 For a split index, the CLI expands a temporary copy into a standalone index
 before running status, preserving the original index and shared index contents
-and modification times. Temporary index files are removed after the report.
+and modification times. The temporary index retains the original index timestamp
+so Git still checks for same-size worktree edits with matching file timestamps.
+Temporary index files are removed after the report.
 When no index exists, index preparation is skipped; reporting such a repository
 does not require permission to list its Git directory.
 If Git status succeeds but emits diagnostics (for example, because an unreadable

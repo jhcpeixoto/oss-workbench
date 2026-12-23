@@ -375,6 +375,43 @@ class ReportIntegrationTests(unittest.TestCase):
                     self.assertEqual(set(shared),
                                      set((self.repo / ".git").glob("sharedindex.*")))
 
+    def test_split_index_racy_entry_matches_git_status(self):
+        self.git("config", "core.trustctime", "false")
+        self.git("config", "core.checkStat", "minimal")
+        tracked = self.repo / "tracked.txt"
+        tracked.write_bytes(b"initial\n")
+        timestamp = 1000000000000000000
+        os.utime(str(tracked), ns=(timestamp, timestamp))
+        self.git("add", "tracked.txt")
+        self.git("-c", "user.name=Fixture", "-c",
+                 "user.email=fixture@example.invalid", "-c",
+                 "commit.gpgSign=false", "commit", "--quiet", "-m", "fixture")
+        self.git("update-index", "--split-index")
+        index = self.repo / ".git" / "index"
+        os.utime(str(index), ns=(timestamp, timestamp))
+        shared = list((self.repo / ".git").glob("sharedindex.*"))
+        self.assertTrue(shared)
+        paths = [index] + shared
+        for dirty in (False, True):
+            if dirty:
+                tracked.write_bytes(b"changed\n")
+                os.utime(str(tracked), ns=(timestamp, timestamp))
+            status = self.git("--no-optional-locks", "status", "--porcelain=v1",
+                              "-z", "--untracked-files=all",
+                              "--ignore-submodules=none").stdout
+            self.assertEqual(status, b" M tracked.txt\0" if dirty else b"")
+            for inherited in (False, True):
+                with self.subTest(dirty=dirty, inherited=inherited):
+                    before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+                    result = self.report(no_argument=inherited, cwd=self.repo)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout, render_report(parse_status(status)))
+                    self.assertEqual(before, [(p.read_bytes(), p.stat().st_mtime_ns)
+                                              for p in paths])
+                    self.assertEqual(set(shared),
+                                     set((self.repo / ".git").glob("sharedindex.*")))
+
     def test_split_index_in_linked_worktree_with_alternate_index(self):
         (self.repo / "tracked.txt").write_text("initial\n")
         self.git("add", "tracked.txt")
