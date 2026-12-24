@@ -126,7 +126,9 @@ def read_only_index(git, env):
             raise ValueError("Git status failed; the directory must be an "
                              "accessible Git working repository.")
         path = os.fsdecode(result.stdout[:-1])
-        return os.path.abspath(os.path.join(git[-1], path))
+        # Resolve symlinks before parent components, matching Git's -C lookup.
+        # Lexical normalization of link/.. can select another repository's index.
+        return os.path.realpath(os.path.join(git[-1], path))
 
     index = git_path("--git-path", "index")
     # An unborn repository may have no index at all. In that case there is

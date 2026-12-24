@@ -334,6 +334,47 @@ class ReportIntegrationTests(unittest.TestCase):
         finally:
             git_dir.chmod(mode)
 
+    def test_split_index_repository_path_with_symlink_parent(self):
+        (self.repo / "outer.txt").write_text("outer\n")
+        self.git("add", "outer.txt")
+        inner = self.repo / "inner"
+        inner.mkdir()
+
+        def inner_git(*args):
+            return subprocess.run(["git", "-C", str(inner)] + list(args),
+                                  env=self.env, check=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE)
+
+        inner_git("init", "--quiet")
+        (inner / "inner.txt").write_text("inner\n")
+        inner_git("add", "inner.txt")
+        inner_git("update-index", "--split-index")
+        (inner / "subdirectory").mkdir()
+        (self.repo / "link").symlink_to(inner / "subdirectory",
+                                       target_is_directory=True)
+        shared = list((inner / ".git").glob("sharedindex.*"))
+        self.assertTrue(shared)
+        paths = [self.repo / ".git" / "index", inner / ".git" / "index"] + shared
+        for directory in (str(self.repo / "link" / ".."), "repository/link/.."):
+            with self.subTest(directory=directory):
+                status = subprocess.run(
+                    ["git", "--no-optional-locks", "-C", directory, "status",
+                     "--porcelain=v1", "-z", "--untracked-files=all",
+                     "--ignore-submodules=none"], cwd=str(self.root), env=self.env,
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.assertEqual(status.stdout, b"A  inner.txt\0")
+                for path in paths:
+                    os.utime(str(path), ns=(1000000000000000000,) * 2)
+                before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+                result = self.report(directory)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.stdout, render_report(parse_status(status.stdout)))
+                self.assertEqual(before, [(p.read_bytes(), p.stat().st_mtime_ns)
+                                          for p in paths])
+                self.assertEqual(set(shared),
+                                 set((inner / ".git").glob("sharedindex.*")))
+
     def test_split_index_preserves_bytes_and_mtime(self):
         tracked = self.repo / "tracked.txt"
         tracked.write_text("initial\n")

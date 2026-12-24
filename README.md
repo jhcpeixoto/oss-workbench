@@ -16,7 +16,8 @@ repository selection is preserved. Normal Git configuration is retained in
 both cases, except for submodule ignore settings as described below.
 An explicitly empty repository argument (`""`) is rejected with an error on
 stderr, a nonzero exit code, and no report. Whitespace in repository paths is
-preserved.
+preserved. Repository paths containing symlinks and `..` follow Git's filesystem
+resolution, including when preparing a split-index snapshot.
 
 The report groups conflicts, staged, unstaged, and untracked paths. Unresolved
 paths appear once in Conflicts with their original Git `XY` status; all seven
